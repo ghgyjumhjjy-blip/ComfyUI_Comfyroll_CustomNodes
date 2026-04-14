@@ -7,11 +7,12 @@ import numpy as np
 import torch
 import os
 import random
+import unicodedata
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageEnhance
 from ..config import color_mapping
 
 font_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "fonts")       
-file_list = [f for f in os.listdir(font_dir) if os.path.isfile(os.path.join(font_dir, f)) and f.lower().endswith(".ttf")]
+file_list = [f for f in os.listdir(font_dir) if os.path.isfile(os.path.join(font_dir, f)) and f.lower().endswith((".ttf", ".otf"))]
 
 
 def tensor2pil(image):
@@ -51,12 +52,209 @@ def get_text_size(draw, text, font):
     return text_width, text_height
 
 
+def get_text_bbox(draw, text, font):
+    return draw.textbbox((0, 0), text, font=font)
+
+
+def is_cjk_character(char):
+    codepoint = ord(char)
+    return (
+        0x3400 <= codepoint <= 0x4DBF
+        or 0x4E00 <= codepoint <= 0x9FFF
+        or 0xF900 <= codepoint <= 0xFAFF
+        or 0x3040 <= codepoint <= 0x30FF
+        or 0xAC00 <= codepoint <= 0xD7AF
+        or 0x1100 <= codepoint <= 0x11FF
+        or 0x3130 <= codepoint <= 0x318F
+        or 0x31A0 <= codepoint <= 0x31BF
+        or 0xFF01 <= codepoint <= 0xFF60
+        or 0xFFE0 <= codepoint <= 0xFFE6
+    )
+
+
+def is_sideways_character(char):
+    if char == "":
+        return False
+
+    if char.isspace():
+        return True
+
+    if is_cjk_character(char):
+        return False
+
+    east_asian_width = unicodedata.east_asian_width(char)
+    if east_asian_width in ("W", "F"):
+        return False
+
+    return True
+
+
+def tokenize_vertical_text(line, vertical_latin_mode):
+    if vertical_latin_mode == "upright":
+        return [(char, "upright") for char in line] or [(" ", "upright")]
+
+    tokens = []
+    sideways_buffer = []
+
+    for char in line:
+        if is_sideways_character(char):
+            sideways_buffer.append(char)
+            continue
+
+        if sideways_buffer:
+            tokens.append(("".join(sideways_buffer), "sideways"))
+            sideways_buffer = []
+
+        tokens.append((char, "upright"))
+
+    if sideways_buffer:
+        tokens.append(("".join(sideways_buffer), "sideways"))
+
+    return tokens or [(" ", "upright")]
+
+
+def render_text_token(token, font, orientation):
+    temp_image = Image.new("L", (1, 1), 0)
+    temp_draw = ImageDraw.Draw(temp_image)
+    bbox = get_text_bbox(temp_draw, token, font)
+
+    width = max(1, bbox[2] - bbox[0])
+    height = max(1, bbox[3] - bbox[1])
+    token_image = Image.new("L", (width, height), 0)
+    token_draw = ImageDraw.Draw(token_image)
+    token_draw.text((-bbox[0], -bbox[1]), token, fill=255, font=font)
+
+    if orientation == "sideways":
+        token_image = token_image.rotate(-90, expand=True)
+
+    return token_image
+
+
+def build_vertical_layout(text_lines, font, character_spacing, column_spacing, vertical_latin_mode):
+    columns = []
+    total_width = 0
+    max_height = 0
+
+    for line_index, line in enumerate(text_lines):
+        tokens = tokenize_vertical_text(line, vertical_latin_mode)
+        rendered_tokens = []
+        column_width = 0
+        column_height = 0
+
+        for token_index, (token_text, orientation) in enumerate(tokens):
+            token_image = render_text_token(token_text, font, orientation)
+            token_width, token_height = token_image.size
+            rendered_tokens.append({
+                "image": token_image,
+                "width": token_width,
+                "height": token_height,
+            })
+            column_width = max(column_width, token_width)
+            column_height += token_height
+            if token_index < len(tokens) - 1:
+                column_height += character_spacing
+
+        columns.append({
+            "width": column_width,
+            "height": max(1, column_height),
+            "tokens": rendered_tokens,
+        })
+
+        total_width += column_width
+        if line_index < len(text_lines) - 1:
+            total_width += column_spacing
+        max_height = max(max_height, column_height)
+
+    return columns, total_width, max(1, max_height)
+
+
+def get_vertical_column_y(align, image_height, block_height, column_height, position_y, margins):
+    block_y = align_text(align, image_height, block_height, position_y, margins)
+    if align == "center":
+        return block_y + (block_height - column_height) / 2
+    if align == "bottom":
+        return block_y + (block_height - column_height)
+    return block_y
+
+
+def draw_vertical_text_mask(text_mask, text, font,
+                            margins, line_spacing,
+                            position_x, position_y,
+                            align, justify,
+                            text_direction, vertical_latin_mode,
+                            character_spacing, column_spacing):
+    text_lines = text.split('\n')
+    effective_column_spacing = column_spacing if column_spacing != 0 else line_spacing
+    columns, total_width, block_height = build_vertical_layout(
+        text_lines, font, character_spacing, effective_column_spacing, vertical_latin_mode
+    )
+
+    image_width, image_height = text_mask.size
+    start_x = position_x + justify_text(justify, image_width, total_width, margins)
+
+    if text_direction == "vertical_rl":
+        current_x = start_x + total_width
+    else:
+        current_x = start_x
+
+    block_left = None
+    block_top = None
+    block_right = None
+    block_bottom = None
+
+    for column_index, column in enumerate(columns):
+        column_width = column["width"]
+        column_height = column["height"]
+
+        if text_direction == "vertical_rl":
+            current_x -= column_width
+            column_x = current_x
+        else:
+            column_x = current_x
+
+        column_y = get_vertical_column_y(align, image_height, block_height, column_height, position_y, margins)
+        token_y = column_y
+
+        for token in column["tokens"]:
+            token_x = column_x + (column_width - token["width"]) / 2
+            text_mask.paste(token["image"], (int(round(token_x)), int(round(token_y))), token["image"])
+
+            left = token_x
+            top = token_y
+            right = token_x + token["width"]
+            bottom = token_y + token["height"]
+
+            block_left = left if block_left is None else min(block_left, left)
+            block_top = top if block_top is None else min(block_top, top)
+            block_right = right if block_right is None else max(block_right, right)
+            block_bottom = bottom if block_bottom is None else max(block_bottom, bottom)
+
+            token_y += token["height"] + character_spacing
+
+        if text_direction == "vertical_rl":
+            current_x -= effective_column_spacing
+        else:
+            current_x += column_width + effective_column_spacing
+
+    if block_left is None:
+        block_left, block_top = 0, 0
+        block_right, block_bottom = 1, 1
+
+    text_center_x = (block_left + block_right) / 2
+    text_center_y = (block_top + block_bottom) / 2
+    return text_center_x, text_center_y
+
+
 def draw_masked_text(text_mask, text,
                      font_name, font_size,
                      margins, line_spacing,
                      position_x, position_y, 
                      align, justify,
-                     rotation_angle, rotation_options):
+                     rotation_angle, rotation_options,
+                     text_direction="horizontal",
+                     vertical_latin_mode="mixed",
+                     character_spacing=0,
+                     column_spacing=0):
     
     # Create the drawing context        
     draw = ImageDraw.Draw(text_mask)
@@ -67,47 +265,57 @@ def draw_masked_text(text_mask, text,
     resolved_font_path = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), font_file)
     font = ImageFont.truetype(str(resolved_font_path), size=font_size) 
 
-     # Split the input text into lines
-    text_lines = text.split('\n')
-
-    # Calculate the size of the text plus padding for the tallest line
-    max_text_width = 0
-    max_text_height = 0
-
-    for line in text_lines:
-        # Calculate the width and height of the current line
-        line_width, line_height = get_text_size(draw, line, font)
- 
-        line_height = line_height + line_spacing
-        max_text_width = max(max_text_width, line_width)
-        max_text_height = max(max_text_height, line_height)
-    
     # Get the image width and height
     image_width, image_height = text_mask.size
     image_center_x = image_width / 2
     image_center_y = image_height / 2
 
-    text_pos_y = position_y
-    sum_text_plot_y = 0
-    text_height = max_text_height * len(text_lines)
+    if text_direction in ("vertical_rl", "vertical_lr"):
+        text_center_x, text_center_y = draw_vertical_text_mask(
+            text_mask, text, font,
+            margins, line_spacing,
+            position_x, position_y,
+            align, justify,
+            text_direction, vertical_latin_mode,
+            character_spacing, column_spacing
+        )
+    else:
+        # Split the input text into lines
+        text_lines = text.split('\n')
 
-    for line in text_lines:
-        # Calculate the width of the current line
-        line_width, _ = get_text_size(draw, line, font)
-                            
-        # Get the text x and y positions for each line                                     
-        text_plot_x = position_x + justify_text(justify, image_width, line_width, margins)
-        text_plot_y = align_text(align, image_height, text_height, text_pos_y, margins)
-        
-        # Add the current line to the text mask
-        draw.text((text_plot_x, text_plot_y), line, fill=255, font=font)
-        
-        text_pos_y += max_text_height  # Move down for the next line
-        sum_text_plot_y += text_plot_y     # Sum the y positions
+        # Calculate the size of the text plus padding for the tallest line
+        max_text_width = 0
+        max_text_height = 0
 
-    # Calculate centers for rotation
-    text_center_x = text_plot_x + max_text_width / 2
-    text_center_y = sum_text_plot_y / len(text_lines)
+        for line in text_lines:
+            # Calculate the width and height of the current line
+            line_width, line_height = get_text_size(draw, line, font)
+    
+            line_height = line_height + line_spacing
+            max_text_width = max(max_text_width, line_width)
+            max_text_height = max(max_text_height, line_height)
+        
+        text_pos_y = position_y
+        sum_text_plot_y = 0
+        text_height = max_text_height * len(text_lines)
+
+        for line in text_lines:
+            # Calculate the width of the current line
+            line_width, _ = get_text_size(draw, line, font)
+                                
+            # Get the text x and y positions for each line                                     
+            text_plot_x = position_x + justify_text(justify, image_width, line_width, margins)
+            text_plot_y = align_text(align, image_height, text_height, text_pos_y, margins)
+            
+            # Add the current line to the text mask
+            draw.text((text_plot_x, text_plot_y), line, fill=255, font=font)
+            
+            text_pos_y += max_text_height  # Move down for the next line
+            sum_text_plot_y += text_plot_y     # Sum the y positions
+
+        # Calculate centers for rotation
+        text_center_x = text_plot_x + max_text_width / 2
+        text_center_y = sum_text_plot_y / len(text_lines)
 
     if rotation_options == "text center":
         rotated_text_mask = text_mask.rotate(rotation_angle, center=(text_center_x, text_center_y))

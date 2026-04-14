@@ -48,6 +48,8 @@ ALIGN_OPTIONS = ["center", "top", "bottom"]
 ROTATE_OPTIONS = ["text center", "image center"]
 JUSTIFY_OPTIONS = ["center", "left", "right"]
 PERSPECTIVE_OPTIONS = ["top", "bottom", "left", "right"]
+TEXT_DIRECTION_OPTIONS = ["horizontal", "vertical_rl", "vertical_lr"]
+VERTICAL_LATIN_MODE_OPTIONS = ["mixed", "upright"]
   
 #---------------------------------------------------------------------------------------------------------------------#
 class CR_OverlayText:
@@ -56,7 +58,7 @@ class CR_OverlayText:
     def INPUT_TYPES(s):
 
         font_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "fonts")       
-        file_list = [f for f in os.listdir(font_dir) if os.path.isfile(os.path.join(font_dir, f)) and f.lower().endswith(".ttf")]
+        file_list = [f for f in os.listdir(font_dir) if os.path.isfile(os.path.join(font_dir, f)) and f.lower().endswith((".ttf", ".otf"))]
                         
         return {"required": {
                 "image": ("IMAGE",),
@@ -72,6 +74,10 @@ class CR_OverlayText:
                 "position_y": ("INT", {"default": 0, "min": -4096, "max": 4096}),
                 "rotation_angle": ("FLOAT", {"default": 0.0, "min": -360.0, "max": 360.0, "step": 0.1}),
                 "rotation_options": (ROTATE_OPTIONS,),
+                "text_direction": (TEXT_DIRECTION_OPTIONS,),
+                "vertical_latin_mode": (VERTICAL_LATIN_MODE_OPTIONS,),
+                "character_spacing": ("INT", {"default": 0, "min": -256, "max": 256}),
+                "column_spacing": ("INT", {"default": 0, "min": -1024, "max": 1024}),
                 },
                 "optional": {"font_color_hex": ("STRING", {"multiline": False, "default": "#000000"})
                 }        
@@ -87,6 +93,7 @@ class CR_OverlayText:
                      position_x, position_y,
                      align, justify,
                      rotation_angle, rotation_options,
+                     text_direction, vertical_latin_mode, character_spacing, column_spacing,
                      font_color_hex='#000000'):
 
         # Get RGB values for the text color  
@@ -102,10 +109,12 @@ class CR_OverlayText:
         
         # Draw the text on the text mask
         rotated_text_mask = draw_masked_text(text_mask, text, font_name, font_size,
-                                             margins, line_spacing, 
+                                             margins, line_spacing,
                                              position_x, position_y,
                                              align, justify,
-                                             rotation_angle, rotation_options)
+                                             rotation_angle, rotation_options,
+                                             text_direction, vertical_latin_mode,
+                                             character_spacing, column_spacing)
 
         # Composite the text image onto the background image using the rotated text mask       
         image_out = Image.composite(text_image, back_image, rotated_text_mask)       
@@ -122,7 +131,7 @@ class CR_DrawText:
     def INPUT_TYPES(s):
 
         font_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "fonts")       
-        file_list = [f for f in os.listdir(font_dir) if os.path.isfile(os.path.join(font_dir, f)) and f.lower().endswith(".ttf")]
+        file_list = [f for f in os.listdir(font_dir) if os.path.isfile(os.path.join(font_dir, f)) and f.lower().endswith((".ttf", ".otf"))]
                       
         return {"required": {
                     "image_width": ("INT", {"default": 512, "min": 64, "max": 2048}),
@@ -139,7 +148,11 @@ class CR_DrawText:
                     "position_x": ("INT", {"default": 0, "min": -4096, "max": 4096}),
                     "position_y": ("INT", {"default": 0, "min": -4096, "max": 4096}),
                     "rotation_angle": ("FLOAT", {"default": 0.0, "min": -360.0, "max": 360.0, "step": 0.1}),
-                    "rotation_options": (ROTATE_OPTIONS,),            
+                    "rotation_options": (ROTATE_OPTIONS,),
+                    "text_direction": (TEXT_DIRECTION_OPTIONS,),
+                    "vertical_latin_mode": (VERTICAL_LATIN_MODE_OPTIONS,),
+                    "character_spacing": ("INT", {"default": 0, "min": -256, "max": 256}),
+                    "column_spacing": ("INT", {"default": 0, "min": -1024, "max": 1024}),
                 },
                 "optional": {
                     "font_color_hex": ("STRING", {"multiline": False, "default": "#000000"}),
@@ -159,6 +172,7 @@ class CR_DrawText:
                   position_x, position_y,
                   align, justify,
                   rotation_angle, rotation_options,
+                  text_direction, vertical_latin_mode, character_spacing, column_spacing,
                   font_color_hex='#000000', bg_color_hex='#000000'):
 
         # Get RGB values for the text and background colors
@@ -176,7 +190,9 @@ class CR_DrawText:
                                              margins, line_spacing,
                                              position_x, position_y,
                                              align, justify,
-                                             rotation_angle, rotation_options)
+                                             rotation_angle, rotation_options,
+                                             text_direction, vertical_latin_mode,
+                                             character_spacing, column_spacing)
 
         # Composite the text image onto the background image using the rotated text mask
         image_out = Image.composite(text_image, back_image, rotated_text_mask)
@@ -193,7 +209,7 @@ class CR_MaskText:
     def INPUT_TYPES(s):
 
         font_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "fonts")       
-        file_list = [f for f in os.listdir(font_dir) if os.path.isfile(os.path.join(font_dir, f)) and f.lower().endswith(".ttf")]
+        file_list = [f for f in os.listdir(font_dir) if os.path.isfile(os.path.join(font_dir, f)) and f.lower().endswith((".ttf", ".otf"))]
                       
         return {"required": {
                     "image": ("IMAGE",),
@@ -208,7 +224,11 @@ class CR_MaskText:
                     "position_x": ("INT", {"default": 0, "min": -4096, "max": 4096}),
                     "position_y": ("INT", {"default": 0, "min": -4096, "max": 4096}),
                     "rotation_angle": ("FLOAT", {"default": 0.0, "min": -360.0, "max": 360.0, "step": 0.1}),
-                    "rotation_options": (ROTATE_OPTIONS,),             
+                    "rotation_options": (ROTATE_OPTIONS,),
+                    "text_direction": (TEXT_DIRECTION_OPTIONS,),
+                    "vertical_latin_mode": (VERTICAL_LATIN_MODE_OPTIONS,),
+                    "character_spacing": ("INT", {"default": 0, "min": -256, "max": 256}),
+                    "column_spacing": ("INT", {"default": 0, "min": -1024, "max": 1024}),
                 },
                 "optional": {
                     "bg_color_hex": ("STRING", {"multiline": False, "default": "#000000"})
@@ -221,10 +241,11 @@ class CR_MaskText:
     CATEGORY = icons.get("Comfyroll/Graphics/Text")
     
     def mask_text(self, image, text, font_name, font_size,
-                  margins, line_spacing, 
+                  margins, line_spacing,
                   position_x, position_y, background_color, 
                   align, justify,
                   rotation_angle, rotation_options,
+                  text_direction, vertical_latin_mode, character_spacing, column_spacing,
                   bg_color_hex='#000000'):
 
         # Get RGB values for the background color
@@ -243,7 +264,9 @@ class CR_MaskText:
                                              margins, line_spacing,
                                              position_x, position_y,
                                              align, justify,
-                                             rotation_angle, rotation_options)
+                                             rotation_angle, rotation_options,
+                                             text_direction, vertical_latin_mode,
+                                             character_spacing, column_spacing)
 
         # Invert the text mask (so the text is white and the background is black)
         text_mask = ImageOps.invert(rotated_text_mask)        
@@ -263,7 +286,7 @@ class CR_CompositeText:
     def INPUT_TYPES(s):
 
         font_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "fonts")       
-        file_list = [f for f in os.listdir(font_dir) if os.path.isfile(os.path.join(font_dir, f)) and f.lower().endswith(".ttf")]
+        file_list = [f for f in os.listdir(font_dir) if os.path.isfile(os.path.join(font_dir, f)) and f.lower().endswith((".ttf", ".otf"))]
                              
         return {"required": {
                     "image_text": ("IMAGE",),
@@ -279,6 +302,10 @@ class CR_CompositeText:
                     "position_y": ("INT", {"default": 0, "min": -4096, "max": 4096}),
                     "rotation_angle": ("FLOAT", {"default": 0.0, "min": -360.0, "max": 360.0, "step": 0.1}),
                     "rotation_options": (ROTATE_OPTIONS,),
+                    "text_direction": (TEXT_DIRECTION_OPTIONS,),
+                    "vertical_latin_mode": (VERTICAL_LATIN_MODE_OPTIONS,),
+                    "character_spacing": ("INT", {"default": 0, "min": -256, "max": 256}),
+                    "column_spacing": ("INT", {"default": 0, "min": -1024, "max": 1024}),
                 }        
     }
 
@@ -292,7 +319,8 @@ class CR_CompositeText:
                        margins, line_spacing,
                        position_x, position_y,
                        align, justify,
-                       rotation_angle, rotation_options):
+                       rotation_angle, rotation_options,
+                       text_direction, vertical_latin_mode, character_spacing, column_spacing):
 
         # Convert tensor images
         image_text_3d = image_text[0, :, :, :]
@@ -308,7 +336,9 @@ class CR_CompositeText:
                                              margins, line_spacing,
                                              position_x, position_y,
                                              align, justify,
-                                             rotation_angle, rotation_options)
+                                             rotation_angle, rotation_options,
+                                             text_direction, vertical_latin_mode,
+                                             character_spacing, column_spacing)
                                              
         # Composite the text image onto the background image using the rotated text mask
         image_out = Image.composite(text_image, back_image, rotated_text_mask)
@@ -359,7 +389,7 @@ class CR_SimpleTextWatermark:
     def INPUT_TYPES(s):
 
         font_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "fonts")       
-        file_list = [f for f in os.listdir(font_dir) if os.path.isfile(os.path.join(font_dir, f)) and f.lower().endswith(".ttf")]
+        file_list = [f for f in os.listdir(font_dir) if os.path.isfile(os.path.join(font_dir, f)) and f.lower().endswith((".ttf", ".otf"))]
                
         ALIGN_OPTIONS = ["center", "top left", "top center", "top right", "bottom left", "bottom center", "bottom right"]  
                    
@@ -464,7 +494,7 @@ class CR_SelectFont:
         elif platform.system() == "Darwin":
             font_dir = "/System/Library/Fonts"    
  
-        file_list = [f for f in os.listdir(font_dir) if os.path.isfile(os.path.join(font_dir, f)) and f.lower().endswith(".ttf")]
+        file_list = [f for f in os.listdir(font_dir) if os.path.isfile(os.path.join(font_dir, f)) and f.lower().endswith((".ttf", ".otf"))]
                         
         return {"required": {
                 "font_name": (file_list,),
